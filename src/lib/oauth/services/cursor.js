@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import { CURSOR_CONFIG } from "../constants/oauth.js";
 
 /**
@@ -124,7 +125,7 @@ export class CursorService {
     // publishes an official lifetime/refresh flow.
     return {
       accessToken,
-      machineId,
+      machineId: resolvedMachineId,
       authMethod: "imported",
     };
   }
