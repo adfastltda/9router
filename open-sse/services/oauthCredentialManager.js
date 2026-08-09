@@ -45,6 +45,14 @@ export function isCodexRefreshStale(credentials, nowMs = Date.now(), maxAgeMs = 
 export function shouldRefreshCredentials(provider, credentials, nowMs = Date.now()) {
   if (!credentials) return false;
 
+  // Providers with no refresh_token have no refresh path (e.g. cursor import
+  // tokens — long-lived IDE tokens, no public refresh endpoint). Scheduling a
+  // refresh would only flip shouldRefresh true and then fail silently, locking
+  // an otherwise-valid account. Skip them entirely.
+  if (!credentials.refreshToken) {
+    return false;
+  }
+
   const expiresAtMs = getCredentialExpiryMs(credentials);
   if (expiresAtMs !== null && expiresAtMs - nowMs < getRefreshLeadMs(provider)) {
     return true;

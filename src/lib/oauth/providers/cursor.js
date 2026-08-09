@@ -8,7 +8,6 @@ const cursor = {
   mapTokens: (tokens) => ({
     accessToken: tokens.accessToken,
     refreshToken: null, // Cursor doesn't have public refresh endpoint
-    expiresIn: tokens.expiresIn || 86400,
     providerSpecificData: {
       machineId: tokens.machineId,
       authMethod: "imported",
