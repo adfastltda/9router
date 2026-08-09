@@ -55,11 +55,7 @@ export default function CursorAuthModal({ isOpen, onSuccess, onClose }) {
       return;
     }
 
-    if (!machineId.trim()) {
-      setError("Please enter a machine ID");
-      return;
-    }
-
+    // machineId optional — if blank, the backend generates a random UUID v4.
     setImporting(true);
     setError(null);
 
@@ -168,12 +164,12 @@ export default function CursorAuthModal({ isOpen, onSuccess, onClose }) {
             {/* Machine ID Input */}
             <div>
               <label className="block text-sm font-medium mb-2">
-                Machine ID <span className="text-red-500">*</span>
+                Machine ID
               </label>
               <Input
                 value={machineId}
                 onChange={(e) => setMachineId(e.target.value)}
-                placeholder="Machine ID will be auto-filled..."
+                placeholder="Optional — auto-generated if blank"
                 className="font-mono text-sm"
               />
             </div>
@@ -190,7 +186,7 @@ export default function CursorAuthModal({ isOpen, onSuccess, onClose }) {
               <Button
                 onClick={handleImportToken}
                 fullWidth
-                disabled={importing || !accessToken.trim() || !machineId.trim()}
+                disabled={importing || !accessToken.trim()}
               >
                 {importing ? "Importing..." : "Import Token"}
               </Button>
