@@ -524,6 +524,17 @@ export async function GET(request, { params }) {
 
     const config = PROVIDER_MODELS_CONFIG[connection.provider];
     if (!config) {
+      // No live-listing config (non-HTTP providers like cursor-api, which spawn a
+      // subprocess executor). Fall back to the static registry model catalog so the
+      // dashboard still lists usable model ids instead of returning a 400.
+      const staticModels = getStaticProviderModels(connection.provider);
+      if (staticModels.length > 0) {
+        return NextResponse.json({
+          provider: connection.provider,
+          connectionId: connection.id,
+          models: staticModels,
+        });
+      }
       return NextResponse.json(
         { error: `Provider ${connection.provider} does not support models listing` },
         { status: 400 }

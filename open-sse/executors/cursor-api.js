@@ -69,13 +69,16 @@ function textOf(content) {
  * Returns the ACP child exit code (0 = normal end).
  */
 function runAcp({ apiKey, cwd, model, prompt, signal, onChunk, rawDebug }) {
+  const _dbg = (m) => { if (rawDebug || process.env.CURSOR_API_DEBUG) console.error(`[cursor-api] ${m}`); };
   return new Promise((resolve, reject) => {
     const bin = resolveAgentBin();
+    _dbg(`spawn bin=${bin} model=${model} cwd=${cwd}`);
     const child = spawn(bin, ["acp"], {
       cwd,
       env: { ...process.env, CURSOR_API_KEY: apiKey, CURSOR_INVOKED_AS: "cli" },
       stdio: ["pipe", "pipe", "pipe"],
     });
+    _dbg("spawned pid=" + child.pid);
 
     let stderr = "";
     let resolved = false;
@@ -83,10 +86,11 @@ function runAcp({ apiKey, cwd, model, prompt, signal, onChunk, rawDebug }) {
     let nextId = 1;
 
     child.stderr?.setEncoding("utf8");
-    child.stderr?.on("data", (c) => { stderr += c; });
+    child.stderr?.on("data", (c) => { stderr += c; _dbg("stderr: " + c.toString().slice(0, 200)); });
 
     const finish = (code) => {
       if (resolved) return;
+      _dbg("finish code=" + code + " stderr=" + stderr.slice(0, 200));
       resolved = true;
       for (const [, w] of pending) { if (w.timer) clearTimeout(w.timer); w.reject(new Error(`ACP exited (${code})`)); }
       pending.clear();
@@ -95,7 +99,7 @@ function runAcp({ apiKey, cwd, model, prompt, signal, onChunk, rawDebug }) {
       resolve({ code, stderr: stderr.trim() });
     };
 
-    const hard = setTimeout(() => { try { child.kill("SIGTERM"); } catch {} }, REQUEST_TIMEOUT_MS);
+    const hard = setTimeout(() => { _dbg("HARD TIMEOUT firing SIGTERM"); try { child.kill("SIGTERM"); } catch {} }, REQUEST_TIMEOUT_MS);
 
     const onAbort = () => { try { child.kill("SIGTERM"); } catch {} };
     if (signal) {
@@ -114,12 +118,19 @@ function runAcp({ apiKey, cwd, model, prompt, signal, onChunk, rawDebug }) {
     };
 
     child.stdout.setEncoding("utf8");
+    let _lineBuf = "";
     child.stdout.on("data", (chunk) => {
-      for (const line of chunk.split("\n")) {
+      _lineBuf += chunk;
+      _dbg("stdout chunk len=" + chunk.length + " buf=" + _lineBuf.length);
+      let nl;
+      while ((nl = _lineBuf.indexOf("\n")) !== -1) {
+        const line = _lineBuf.slice(0, nl);
+        _lineBuf = _lineBuf.slice(nl + 1);
         if (!line.trim()) continue;
         let msg;
-        try { msg = JSON.parse(line); } catch { continue; }
+        try { msg = JSON.parse(line); } catch (e) { _dbg("stdout PARSEFAIL len=" + line.length + " '" + line.slice(0,80) + "...'"); continue; }
         if (rawDebug) console.error("[cursor-api:acp] raw:", line);
+        _dbg("stdout id=" + msg.id + " method=" + (msg.method || (msg.result !== undefined ? "result" : "")));
 
         if (msg.id != null && (msg.result !== undefined || msg.error !== undefined)) {
           const w = pending.get(msg.id);
@@ -149,31 +160,42 @@ function runAcp({ apiKey, cwd, model, prompt, signal, onChunk, rawDebug }) {
     });
 
     child.on("error", (err) => {
+      _dbg("child.on(error) " + err.message);
       clearTimeout(hard);
       if (!resolved) { resolved = true; reject(err); }
     });
-    child.on("close", (code) => { clearTimeout(hard); finish(code ?? 1); });
+    child.on("close", (code) => { _dbg("child.on(close) code=" + code); clearTimeout(hard); finish(code ?? 1); });
 
     const run = async () => {
       try {
+        _dbg("run: sending initialize");
         await send("initialize", {
           protocolVersion: 1,
           clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
           clientInfo: { name: "9router", version: "1.0.0" },
         });
         // Pre-authenticated via CURSOR_API_KEY — skip the `authenticate` step.
+        _dbg("init ok, sending session/new");
         const session = await send("session/new", { cwd, mcpServers: [] });
         const sessionId = session?.sessionId;
+        _dbg("session/new ok sid=" + (sessionId || "").slice(0, 8) + " ui=" + process.env.CURSOR_API_KEY?.slice(0,8));
         if (!sessionId) throw new Error("ACP session/new returned no sessionId");
 
         if (model && model !== "default") {
           const modelId = resolveAcpModelId(model, session?.models?.availableModels);
+          _dbg("set_config_option model=" + model + " -> " + modelId);
           if (modelId && modelId !== "default" && modelId !== "default[]") {
             await send("session/set_config_option", { sessionId, configId: "model", value: modelId });
           }
         }
 
+        _dbg("sending session/prompt len=" + (prompt?.length || 0));
         await send("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
+        _dbg("session/prompt resolved (end_turn)");
+        // `agent acp` is a long-lived JSON-RPC shell: it does NOT exit after end_turn,
+        // it waits for more RPC. finish() SIGKILLs the child + resolves runAcp's Promise
+        // so execute() can return the Response. Without this, await runAcp() never resolves.
+        finish(0);
       } catch (err) {
         if (!resolved) { resolved = true; reject(err); }
       }

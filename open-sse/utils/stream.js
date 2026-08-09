@@ -106,7 +106,10 @@ export function createSSEStream(options = {}) {
           let output;
           let injectedUsage = false;
 
-          if (trimmed.startsWith("data:") && trimmed.slice(5).trim() !== "[DONE]") {
+          if (trimmed.startsWith("data:") && trimmed.slice(5).trim() === "[DONE]") {
+            // Upstream already terminated; don't emit a second [DONE] in flush (line ~374).
+            streamDoneSent = true;
+          } else if (trimmed.startsWith("data:")) {
             try {
               const parsed = JSON.parse(trimmed.slice(5).trim());
 

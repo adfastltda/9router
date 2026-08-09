@@ -93,10 +93,10 @@ export const OAUTH_ALIASES = Object.fromEntries(
   REGISTRY.filter(r => r.alias && r.alias !== r.id).map(r => [r.id, r.alias])
 );
 
-// Derived from PROVIDERS — no need to maintain manually
-export const PROVIDER_ID_TO_ALIAS = Object.fromEntries(
-  Object.keys(PROVIDERS).map(id => [id, OAUTH_ALIASES[id] || id])
-);
+// Derived from the registry alias map (covers every provider, including those
+// with no transport — e.g. cursor-api, which has models under its alias "capi"
+// but no entry in PROVIDERS). Falling back to id preserves identity mapping.
+export const PROVIDER_ID_TO_ALIAS = OAUTH_ALIASES;
 
 export function getModelsByProviderId(providerId) {
   const alias = PROVIDER_ID_TO_ALIAS[providerId] || providerId;
