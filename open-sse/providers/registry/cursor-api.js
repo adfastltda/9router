@@ -6,9 +6,8 @@ export default {
   uiAlias: "capi",
   display: {
     name: "Cursor API",
-    icon: "api",
+    icon: "edit_note",
     color: "#00D4AA",
-    textIcon: "CA",
     website: "https://cursor.com/dashboard/integrations",
     notice: {
       apiKeyUrl: "https://cursor.com/dashboard/integrations",

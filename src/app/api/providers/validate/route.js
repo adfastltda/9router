@@ -596,7 +596,8 @@ export async function POST(request) {
           break;
         }
 
-        case "cursor-api": {
+        case "cursor-api":
+        case "capi": {
           // Validate a Cursor Dashboard API key via the `agent` CLI ACP handshake.
           // initialize + session/new succeeds iff the key authenticates. Skips
           // session/prompt to keep validation cheap. The `agent` binary must be on PATH.
@@ -612,7 +613,7 @@ export async function POST(request) {
             const send = (method, params) => {
               const cid = ++id;
               child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: cid, method, params }) + "\n");
-              return new Promise((res, rej) => pending.set(cid, { res, rej }));
+              return new Promise((res, rej) => pending.set(cid, { res, rej, method }));
             };
             const done = (ok) => { if (!settled) { settled = true; try { child.kill("SIGKILL"); } catch {} resolve(ok); } };
             const timer = setTimeout(() => done(false), 20000);
@@ -626,11 +627,14 @@ export async function POST(request) {
                 let msg; try { msg = JSON.parse(line); } catch { continue; }
                 if (msg.id != null && pending.has(msg.id)) {
                   const w = pending.get(msg.id); pending.delete(msg.id);
-                  if (msg.error) done(false);
-                  else {
-                    if (msg.id === 1) {
-                      send("session/new", { cwd: "/tmp", mcpServers: [] }).then(() => { clearTimeout(timer); done(true); }).catch(() => done(false));
-                    }
+                  if (msg.error) { done(false); }
+                  else if (w.method === "initialize") {
+                    // initialize ok → session/new is the auth gate (rejects bad keys).
+                    send("session/new", { cwd: "/tmp", mcpServers: [] })
+                      .then(() => { clearTimeout(timer); done(true); })
+                      .catch(() => done(false));
+                  } else if (w.method === "session/new") {
+                    clearTimeout(timer); done(true);
                   }
                 }
               }
