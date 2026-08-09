@@ -39,15 +39,13 @@ export async function POST(request) {
     // Try to extract user info from token
     const userInfo = cursorService.extractUserInfo(tokenData.accessToken);
 
-    // Save to database. Cursor import tokens are long-lived with no refresh
-    // endpoint, so we persist no expiresAt — treated as non-expiring until
-    // Cursor rotates them server-side (then 401 → fallback → re-import).
+    // Save to database
     const connection = await createProviderConnection({
       provider: "cursor",
       authType: "oauth",
       accessToken: tokenData.accessToken,
       refreshToken: null, // Cursor doesn't have public refresh endpoint
-      authMethod: "imported",
+      expiresAt: new Date(Date.now() + tokenData.expiresIn * 1000).toISOString(),
       email: userInfo?.email || null,
       providerSpecificData: {
         machineId: tokenData.machineId,

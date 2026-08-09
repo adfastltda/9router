@@ -1,4 +1,3 @@
-import { randomUUID } from "crypto";
 import { CURSOR_CONFIG } from "../constants/oauth.js";
 
 /**
@@ -99,33 +98,28 @@ export class CursorService {
       throw new Error("Access token is required");
     }
 
+    if (!machineId || typeof machineId !== "string") {
+      throw new Error("Machine ID is required");
+    }
+
     // Token format validation (Cursor tokens are typically long strings)
     if (accessToken.length < 50) {
       throw new Error("Invalid token format. Token appears too short.");
     }
 
-    // Machine ID: optional. When blank/invalid, generate a random UUID v4.
-    // Cursor's checksum is self-contained (XOR-rolled from a timestamp),
-    // not validated against a registered machineId — so a synthetic one works.
-    // buildCursorHeaders already derives a fallback from the token when absent;
-    // we persist a stable one here so the account id is consistent across requests.
-    let resolvedMachineId = (typeof machineId === "string" && machineId.trim()) || "";
+    // Machine ID format validation (should be UUID-like)
     const uuidRegex = /^[a-f0-9-]{32,}$/i;
-    if (!uuidRegex.test(resolvedMachineId.replace(/-/g, ""))) {
-      resolvedMachineId = randomUUID();
+    if (!uuidRegex.test(machineId.replace(/-/g, ""))) {
+      throw new Error("Invalid machine ID format. Expected UUID format.");
     }
 
     // Note: We don't validate against API because Cursor uses complex protobuf.
     // Token will be validated when used for actual requests.
 
-    // ponytail: Cursor import tokens are long-lived IDE tokens with no
-    // documented TTL and no refresh endpoint — we treat them as non-expiring.
-    // When Cursor rotates them server-side, the request 401s and the account
-    // falls back; the user re-imports. Add expiresIn here only if Cursor ever
-    // publishes an official lifetime/refresh flow.
     return {
       accessToken,
-      machineId: resolvedMachineId,
+      machineId,
+      expiresIn: 86400, // Cursor tokens typically last 24 hours
       authMethod: "imported",
     };
   }
