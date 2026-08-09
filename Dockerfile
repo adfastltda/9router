@@ -27,11 +27,21 @@ RUN npm run build
 # --- Cursor Agent CLI installer stage (kept off the final image) ---
 FROM base AS cursor-agent
 ARG CURSOR_AGENT_VERSION
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-WORKDIR /opt/cursor-agent
-RUN curl -fsSL "https://downloads.cursor.com/lab/${CURSOR_AGENT_VERSION}/linux/$(uname -m | sed 's/x86_64/x64/')/agent-cli-package.tar.gz" \
+ARG TARGETARCH
+# BuildKit auto-sets TARGETARCH (amd64|arm64) on multi-arch builds. The github
+# publish workflow passes --platform, so this is set there. Cursor's download
+# path uses "x64" for amd64 — map that here. Do NOT use uname -m at build time:
+# on the arm64 runner uname reports aarch64, which the Cursor endpoint 403s on.
+RUN case "${TARGETARCH:-$(dpkg --print-architecture 2>/dev/null || uname -m)}" in \
+      x86_64|amd64) ARCH=x64 ;; \
+      aarch64|arm64) ARCH=arm64 ;; \
+      *) echo "unsupported arch: ${TARGETARCH:-$(uname -m)}"; exit 1 ;; \
+    esac && \
+  echo "cursor-agent arch=${ARCH} (TARGETARCH=${TARGETARCH:-unset})" && \
+  apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && \
+  rm -rf /var/lib/apt/lists/* && \
+  mkdir -p /opt/cursor-agent && \
+  curl -fsSL "https://downloads.cursor.com/lab/${CURSOR_AGENT_VERSION}/linux/${ARCH}/agent-cli-package.tar.gz" \
   | tar --strip-components=1 -xzf - -C /opt/cursor-agent
 
 FROM ${NODE_IMAGE} AS runner
