@@ -4,6 +4,7 @@ import { testProxyUrl } from "@/lib/network/proxyTest";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { resolveOllamaLocalHost, PROVIDERS } from "open-sse/config/providers.js";
+import { validateCursorApiKey } from "../../_cursorAcp.js";
 import {
   refreshProviderCredentials,
   shouldRefreshCredentials,
@@ -787,6 +788,13 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
           effectiveProxy,
         );
         return { valid: exRes.ok, error: exRes.ok ? null : "Invalid Personal Access Token" };
+      }
+      case "cursor-api": {
+        // Dashboard API key validated via the `agent` CLI ACP handshake — same
+        // probe as the Checker button. session/new is the auth gate (rejects bad
+        // keys). No model involved: key validity doesn't depend on capi/default.
+        const probe = await validateCursorApiKey(connection.apiKey);
+        return { valid: probe.valid, error: probe.error };
       }
       default:
         return { valid: false, error: "Provider test not supported" };

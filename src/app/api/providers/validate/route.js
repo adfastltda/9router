@@ -6,6 +6,7 @@ import { resolveOllamaLocalHost, resolveXiaomiTokenplanBaseUrl, PROVIDERS } from
 import { openaiToCommandCodeRequest } from "open-sse/translator/request/openai-to-commandcode.js";
 import { resolveQoderCredentials, resolveQoderModels } from "open-sse/services/qoderModels.js";
 import { normalizeProviderId } from "@/lib/providerNormalization";
+import { validateCursorApiKey } from "./_cursorAcp.js";
 
 // Probe a webSearch/webFetch provider using its searchConfig/fetchConfig.
 // Returns true if API key is accepted (status !== 401 && !== 403).
@@ -599,53 +600,11 @@ export async function POST(request) {
         case "cursor-api":
         case "capi": {
           // Validate a Cursor Dashboard API key via the `agent` CLI ACP handshake.
-          // initialize + session/new succeeds iff the key authenticates. Skips
-          // session/prompt to keep validation cheap. The `agent` binary must be on PATH.
-          const { spawn } = await import("child_process");
-          isValid = await new Promise((resolve) => {
-            const curBin = process.env.CURSOR_AGENT_BIN || "agent";
-            const child = spawn(curBin, ["acp"], {
-              env: { ...process.env, CURSOR_API_KEY: apiKey, CURSOR_INVOKED_AS: "cli" },
-              stdio: ["pipe", "pipe", "pipe"],
-            });
-            let id = 0, settled = false;
-            const pending = new Map();
-            const send = (method, params) => {
-              const cid = ++id;
-              child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: cid, method, params }) + "\n");
-              return new Promise((res, rej) => pending.set(cid, { res, rej, method }));
-            };
-            const done = (ok) => { if (!settled) { settled = true; try { child.kill("SIGKILL"); } catch {} resolve(ok); } };
-            const timer = setTimeout(() => done(false), 20000);
-            child.stderr.on("data", () => {});
-            child.on("error", () => done(false));
-            child.on("close", () => { if (!settled) done(false); });
-            child.stdout.setEncoding("utf8");
-            child.stdout.on("data", (d) => {
-              for (const line of d.split("\n")) {
-                if (!line.trim()) continue;
-                let msg; try { msg = JSON.parse(line); } catch { continue; }
-                if (msg.id != null && pending.has(msg.id)) {
-                  const w = pending.get(msg.id); pending.delete(msg.id);
-                  if (msg.error) { done(false); }
-                  else if (w.method === "initialize") {
-                    // initialize ok → session/new is the auth gate (rejects bad keys).
-                    send("session/new", { cwd: "/tmp", mcpServers: [] })
-                      .then(() => { clearTimeout(timer); done(true); })
-                      .catch(() => done(false));
-                  } else if (w.method === "session/new") {
-                    clearTimeout(timer); done(true);
-                  }
-                }
-              }
-            });
-            send("initialize", {
-              protocolVersion: 1,
-              clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-              clientInfo: { name: "9router-validate", version: "1.0.0" },
-            }).catch(() => done(false));
-          });
-          if (!isValid) error = "Cursor API key rejected by `agent` CLI (is `agent` installed?)";
+          // initialize is pre-auth; session/new is the auth gate and returns the
+          // availableModels list. Skips session/prompt to keep validation cheap.
+          const probe = await validateCursorApiKey(apiKey);
+          isValid = probe.valid;
+          if (!isValid) error = probe.error || "Cursor API key rejected by `agent` CLI (is `agent` installed?)";
           break;
         }
 
