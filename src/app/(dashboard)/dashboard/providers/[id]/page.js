@@ -930,9 +930,15 @@ export default function ProviderDetailPage() {
       alert("No active proxy pools available.");
       return;
     }
+    // Shuffle so each apply distributes connections randomly across active pools
+    const shuffled = [...activePools];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
     const targets = connections.map((c, i) => ({
       connectionId: c.id,
-      proxyPoolId: activePools[i % activePools.length].id,
+      proxyPoolId: shuffled[i % shuffled.length].id,
     }));
     return applyProxyAssignments(targets);
   };
@@ -1015,7 +1021,12 @@ export default function ProviderDetailPage() {
             className="flex items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span className="material-symbols-outlined text-text-muted text-[18px]">sync_alt</span>
-            <span className="text-sm text-text-main">One-to-one (rotate)</span>
+            <div className="min-w-0">
+              <span className="text-sm text-text-main">One-to-one (rotate)</span>
+              <p className="text-[11px] text-text-muted">
+                Bind each connection to a proxy. Traffic always goes through the bound proxy; if it is offline another active proxy is used. Direct is never used while a proxy is set.
+              </p>
+            </div>
           </button>
           <button
             onClick={() => handleApplySinglePool(null)}

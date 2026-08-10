@@ -296,6 +296,16 @@ export async function handleChatCore({ body, modelInfo, credentials, log, onCred
     connectionProxyUrl: credentials?.providerSpecificData?.connectionProxyUrl || "",
     connectionNoProxy: credentials?.providerSpecificData?.connectionNoProxy || "",
     vercelRelayUrl: credentials?.providerSpecificData?.vercelRelayUrl || "",
+    alternateProxyUrls: Array.isArray(credentials?.providerSpecificData?.alternateProxyUrls)
+      ? credentials.providerSpecificData.alternateProxyUrls
+      : [],
+    // Bound connection proxy must never fall back to direct
+    strictProxy:
+      credentials?.providerSpecificData?.strictProxy === true ||
+      credentials?.providerSpecificData?.connectionProxyEnabled === true ||
+      !!credentials?.providerSpecificData?.vercelRelayUrl ||
+      !!credentials?.providerSpecificData?.proxyPoolId ||
+      !!credentials?.providerSpecificData?.connectionProxyPoolId,
   };
 
   if (proxyOptions.vercelRelayUrl) {

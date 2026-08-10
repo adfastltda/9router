@@ -1,5 +1,5 @@
 import { getProviderConnections, validateApiKey, updateProviderConnection, getSettings, getProxyPools } from "@/lib/localDb";
-import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
+import { resolveConnectionProxyConfig, pickProxyPoolId, buildProxyOptionsFromResolved } from "@/lib/network/connectionProxy";
 import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
@@ -47,23 +47,40 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       const override = (settings.providerStrategies || {})[providerId] || {};
       const strategy = override.rotateStrategy || "none";
       let pickedId = override.proxyPoolId || null;
+      const proxyIntent = strategy !== "none" || !!pickedId;
       if (strategy !== "none") {
         const allPools = await getProxyPools({ isActive: true });
         const poolIds = allPools.filter(p => p.proxyUrl).map(p => p.id);
         pickedId = pickProxyPoolId(poolIds, strategy, providerId);
       }
-      const resolvedProxy = await resolveConnectionProxyConfig({ proxyPoolId: pickedId || "" });
+      let resolvedProxy;
+      if (pickedId) {
+        resolvedProxy = await resolveConnectionProxyConfig({ proxyPoolId: pickedId });
+      } else if (proxyIntent) {
+        // Rotation/manual proxy required but no usable pool — never go direct
+        resolvedProxy = {
+          source: "pool-unavailable",
+          proxyPoolId: null,
+          connectionProxyEnabled: true,
+          connectionProxyUrl: "",
+          connectionNoProxy: "",
+          vercelRelayUrl: "",
+          proxyRequired: true,
+          strictProxy: true,
+          alternateProxyUrls: [],
+        };
+      } else {
+        resolvedProxy = await resolveConnectionProxyConfig({});
+      }
+      const proxyOpts = buildProxyOptionsFromResolved(resolvedProxy);
       return {
         id: "noauth",
         connectionName: "Public",
         isActive: true,
         accessToken: "public",
         providerSpecificData: {
-          connectionProxyEnabled: resolvedProxy.connectionProxyEnabled,
-          connectionProxyUrl: resolvedProxy.connectionProxyUrl,
-          connectionNoProxy: resolvedProxy.connectionNoProxy,
+          ...proxyOpts,
           connectionProxyPoolId: resolvedProxy.proxyPoolId || null,
-          vercelRelayUrl: resolvedProxy.vercelRelayUrl || "",
         },
       };
     }
@@ -173,6 +190,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     }
 
     const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+    const proxyOpts = buildProxyOptionsFromResolved(resolvedProxy);
 
     return {
       authType: connection.authType,
@@ -188,11 +206,8 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
       copilotToken: connection.providerSpecificData?.copilotToken,
       providerSpecificData: {
         ...(connection.providerSpecificData || {}),
-        connectionProxyEnabled: resolvedProxy.connectionProxyEnabled,
-        connectionProxyUrl: resolvedProxy.connectionProxyUrl,
-        connectionNoProxy: resolvedProxy.connectionNoProxy,
+        ...proxyOpts,
         connectionProxyPoolId: resolvedProxy.proxyPoolId || null,
-        vercelRelayUrl: resolvedProxy.vercelRelayUrl || "",
       },
       connectionId: connection.id,
       // Include current status for optimization check

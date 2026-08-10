@@ -8,9 +8,13 @@ vi.mock("@/lib/localDb", () => ({
   updateProviderConnection: vi.fn(),
 }));
 
-vi.mock("@/lib/network/connectionProxy", () => ({
-  resolveConnectionProxyConfig: vi.fn(),
-}));
+vi.mock("@/lib/network/connectionProxy", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    resolveConnectionProxyConfig: vi.fn(),
+  };
+});
 
 vi.mock("@/app/api/usage/[connectionId]/route.js", () => ({
   refreshAndUpdateCredentials: vi.fn(),

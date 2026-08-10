@@ -1,5 +1,5 @@
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
-import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
+import { resolveConnectionProxyConfig, buildProxyOptionsFromResolved } from "@/lib/network/connectionProxy";
 import { testProxyUrl } from "@/lib/network/proxyTest";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
@@ -449,21 +449,19 @@ async function fetchWithConnectionProxy(url, options = {}, effectiveProxy = null
   // Vercel relay: forward via relay URL
   if (effectiveProxy?.vercelRelayUrl) {
     const { proxyAwareFetch } = await import("open-sse/utils/proxyFetch.js");
-    return proxyAwareFetch(url, options, {
-      vercelRelayUrl: effectiveProxy.vercelRelayUrl,
-    });
+    return proxyAwareFetch(url, options, buildProxyOptionsFromResolved(effectiveProxy));
   }
 
   if (!effectiveProxy?.connectionProxyEnabled || !effectiveProxy?.connectionProxyUrl) {
+    // Proxy was required but unavailable — never fall back to direct
+    if (effectiveProxy?.proxyRequired === true || effectiveProxy?.strictProxy === true) {
+      throw new Error("Proxy required but no usable proxy URL is configured");
+    }
     return fetch(url, options);
   }
 
   const { proxyAwareFetch } = await import("open-sse/utils/proxyFetch.js");
-  return proxyAwareFetch(url, options, {
-    connectionProxyEnabled: true,
-    connectionProxyUrl: effectiveProxy.connectionProxyUrl,
-    connectionNoProxy: effectiveProxy.connectionNoProxy || "",
-  });
+  return proxyAwareFetch(url, options, buildProxyOptionsFromResolved(effectiveProxy));
 }
 
 async function testApiKeyConnection(connection, effectiveProxy = null) {

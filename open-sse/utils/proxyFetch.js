@@ -291,38 +291,132 @@ async function createBypassRequest(parsedUrl, realIP, options) {
   });
 }
 
-export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
-  const targetUrl = typeof url === "string" ? url : url.toString();
+function connectionProxyRequired(proxyOptions) {
+  if (!proxyOptions) return false;
+  if (proxyOptions.strictProxy === true) return true;
+  if (proxyOptions.connectionProxyEnabled === true) return true;
+  if (normalizeString(proxyOptions.vercelRelayUrl)) return true;
+  if (normalizeString(proxyOptions.connectionProxyUrl) || normalizeString(proxyOptions.url)) return true;
+  return false;
+}
 
-  // Vercel relay: forward request via relay headers
-  const vercelRelayUrl = normalizeString(proxyOptions?.vercelRelayUrl);
-  if (vercelRelayUrl) {
-    const parsed = new URL(targetUrl);
-    const relayHeaders = {
-      ...options.headers,
-      "x-relay-target": `${parsed.protocol}//${parsed.host}`,
-      "x-relay-path": `${parsed.pathname}${parsed.search}`,
-    };
-    return originalFetch(vercelRelayUrl, { ...options, headers: relayHeaders });
+function listConnectionProxyCandidates(targetUrl, proxyOptions) {
+  const primary = resolveConnectionProxyUrl(targetUrl, proxyOptions);
+  const candidates = [];
+  if (primary) candidates.push(primary);
+
+  const alternates = Array.isArray(proxyOptions?.alternateProxyUrls)
+    ? proxyOptions.alternateProxyUrls
+    : [];
+  for (const raw of alternates) {
+    const normalized = normalizeProxyUrl(raw);
+    if (!normalized || candidates.includes(normalized)) continue;
+    // Alternate URLs still honor no_proxy for the target
+    const noProxy = normalizeString(proxyOptions?.noProxy ?? proxyOptions?.connectionNoProxy);
+    if (noProxy && shouldBypassByNoProxy(targetUrl, noProxy)) continue;
+    candidates.push(normalized);
+  }
+  return candidates;
+}
+
+async function fetchViaProxyCandidates(url, options, proxyUrls, { requireProxy, label }) {
+  let lastError = null;
+  for (let i = 0; i < proxyUrls.length; i++) {
+    const proxyUrl = proxyUrls[i];
+    try {
+      const dispatcher = await getDispatcher(proxyUrl);
+      return await originalFetch(url, { ...options, dispatcher });
+    } catch (proxyError) {
+      lastError = proxyError;
+      const more = i < proxyUrls.length - 1;
+      console.warn(
+        `[ProxyFetch] ${label} failed via proxy (${i + 1}/${proxyUrls.length})${more ? ", trying next" : ""}: ${proxyError.message}`
+      );
+    }
   }
 
-  const connectionProxyUrl = resolveConnectionProxyUrl(targetUrl, proxyOptions);
-  const envProxyUrl = connectionProxyUrl ? null : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
-  const proxyUrl = connectionProxyUrl || envProxyUrl;
+  if (requireProxy) {
+    throw new Error(
+      `[ProxyFetch] Proxy required but all candidates failed: ${lastError?.message || "unknown error"}`
+    );
+  }
+  console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${lastError?.message || "unknown error"}`);
+  return null;
+}
+
+export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
+  const targetUrl = typeof url === "string" ? url : url.toString();
+  const requireProxy = connectionProxyRequired(proxyOptions);
+
+  // Vercel / Cloudflare / Deno relay: forward request via relay headers
+  const vercelRelayUrl = normalizeString(proxyOptions?.vercelRelayUrl);
+  if (vercelRelayUrl) {
+    const relayCandidates = [vercelRelayUrl];
+    const alternates = Array.isArray(proxyOptions?.alternateProxyUrls)
+      ? proxyOptions.alternateProxyUrls
+      : [];
+    for (const alt of alternates) {
+      const n = normalizeString(alt);
+      if (n && !relayCandidates.includes(n)) relayCandidates.push(n);
+    }
+
+    let lastError = null;
+    for (let i = 0; i < relayCandidates.length; i++) {
+      const relayUrl = relayCandidates[i];
+      try {
+        const parsed = new URL(targetUrl);
+        const relayHeaders = {
+          ...options.headers,
+          "x-relay-target": `${parsed.protocol}//${parsed.host}`,
+          "x-relay-path": `${parsed.pathname}${parsed.search}`,
+        };
+        return await originalFetch(relayUrl, { ...options, headers: relayHeaders });
+      } catch (relayError) {
+        lastError = relayError;
+        const more = i < relayCandidates.length - 1;
+        console.warn(
+          `[ProxyFetch] Relay failed (${i + 1}/${relayCandidates.length})${more ? ", trying next" : ""}: ${relayError.message}`
+        );
+      }
+    }
+    throw new Error(
+      `[ProxyFetch] Proxy relay required but all candidates failed: ${lastError?.message || "unknown error"}`
+    );
+  }
+
+  // Bound connection proxy with no usable URL (all pools offline) — never go direct
+  if (
+    requireProxy &&
+    !resolveConnectionProxyUrl(targetUrl, proxyOptions) &&
+    !(Array.isArray(proxyOptions?.alternateProxyUrls) && proxyOptions.alternateProxyUrls.length > 0)
+  ) {
+    throw new Error("[ProxyFetch] Proxy required but no usable proxy URL is configured");
+  }
+
+  const connectionProxyCandidates = listConnectionProxyCandidates(targetUrl, proxyOptions);
+  const envProxyUrl =
+    connectionProxyCandidates.length > 0
+      ? null
+      : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
+  const proxyUrls =
+    connectionProxyCandidates.length > 0
+      ? connectionProxyCandidates
+      : envProxyUrl
+        ? [envProxyUrl]
+        : [];
 
   // MITM DNS bypass: for known MITM-intercepted hosts, resolve real IP to avoid DNS spoof
   if (shouldBypassMitmDns(targetUrl)) {
-    if (proxyUrl) {
+    if (proxyUrls.length > 0) {
       // Proxy resolves DNS externally (not affected by /etc/hosts) — use proxy directly
-      try {
-        const dispatcher = await getDispatcher(proxyUrl);
-        return await originalFetch(url, { ...options, dispatcher });
-      } catch (proxyError) {
-        if (proxyOptions?.strictProxy === true) {
-          throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
-        }
-        console.warn(`[ProxyFetch] Proxy failed, falling back to direct bypass: ${proxyError.message}`);
-      }
+      const viaProxy = await fetchViaProxyCandidates(url, options, proxyUrls, {
+        requireProxy,
+        label: "MITM-bypass",
+      });
+      if (viaProxy) return viaProxy;
+      // requireProxy=false fell through — try direct bypass below
+    } else if (requireProxy) {
+      throw new Error("[ProxyFetch] Proxy required but no usable proxy URL is configured");
     }
     // No proxy — manually resolve real IP to bypass DNS spoof
     try {
@@ -334,18 +428,17 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     }
   }
 
-  if (proxyUrl) {
-    try {
-      const dispatcher = await getDispatcher(proxyUrl);
-      return await originalFetch(url, { ...options, dispatcher });
-    } catch (proxyError) {
-      // If strictProxy is enabled, fail hard instead of falling back to direct
-      if (proxyOptions?.strictProxy === true) {
-        throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
-      }
-      console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${proxyError.message}`);
-      return originalFetch(url, options);
-    }
+  if (proxyUrls.length > 0) {
+    const viaProxy = await fetchViaProxyCandidates(url, options, proxyUrls, {
+      requireProxy,
+      label: "request",
+    });
+    if (viaProxy) return viaProxy;
+    return originalFetch(url, options);
+  }
+
+  if (requireProxy) {
+    throw new Error("[ProxyFetch] Proxy required but no usable proxy URL is configured");
   }
 
   // got-scraping disabled — use native fetch directly

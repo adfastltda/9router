@@ -6,10 +6,14 @@ const dbMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/localDb", () => dbMocks);
-vi.mock("@/lib/network/connectionProxy", () => ({
-  pickProxyPoolId: vi.fn(),
-  resolveConnectionProxyConfig: vi.fn(),
-}));
+vi.mock("@/lib/network/connectionProxy", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    pickProxyPoolId: vi.fn(),
+    resolveConnectionProxyConfig: vi.fn(),
+  };
+});
 vi.mock("@/shared/constants/providers.js", () => ({
   FREE_PROVIDERS: {},
   resolveProviderId: (provider) => provider,

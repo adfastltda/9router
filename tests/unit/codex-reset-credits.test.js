@@ -19,9 +19,13 @@ vi.mock("@/lib/localDb", () => ({
   getProviderConnectionById: mocks.getProviderConnectionById,
 }));
 
-vi.mock("@/lib/network/connectionProxy", () => ({
-  resolveConnectionProxyConfig: mocks.resolveConnectionProxyConfig,
-}));
+vi.mock("@/lib/network/connectionProxy", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    resolveConnectionProxyConfig: mocks.resolveConnectionProxyConfig,
+  };
+});
 
 vi.mock("@/app/api/usage/[connectionId]/route.js", () => ({
   refreshAndUpdateCredentials: mocks.refreshAndUpdateCredentials,
@@ -120,11 +124,11 @@ describe("Codex reset credits", () => {
     expect(mocks.refreshAndUpdateCredentials).toHaveBeenCalledWith(
       connection,
       false,
-      expect.objectContaining({ connectionProxyEnabled: true, connectionProxyUrl: "http://proxy.local", strictProxy: false }),
+      expect.objectContaining({ connectionProxyEnabled: true, connectionProxyUrl: "http://proxy.local", strictProxy: true }),
     );
     expect(mocks.getCodexRateLimitResetCredits).toHaveBeenCalledWith(
       "new-token",
-      expect.objectContaining({ connectionProxyEnabled: true, connectionProxyUrl: "http://proxy.local", strictProxy: false }),
+      expect.objectContaining({ connectionProxyEnabled: true, connectionProxyUrl: "http://proxy.local", strictProxy: true }),
       { workspaceId: "acct_123" },
     );
   });
