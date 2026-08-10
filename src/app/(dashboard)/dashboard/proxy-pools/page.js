@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
-import { Badge, Button, Card, CardSkeleton, Input, Modal, Toggle, ConfirmModal } from "@/shared/components";
+import { Badge, Button, Card, CardSkeleton, Input, Modal, Toggle, ConfirmModal, SegmentedControl } from "@/shared/components";
 import { useNotificationStore } from "@/store/notificationStore";
 
 function getStatusVariant(status) {
   if (status === "active") return "success";
-  if (status === "error") return "error";
+  if (status === "error" || status === "failed" || status === "offline") return "error";
   return "default";
 }
 
@@ -25,6 +25,23 @@ function normalizeFormData(data = {}) {
     isActive: data.isActive !== false,
     strictProxy: data.strictProxy === true,
   };
+}
+
+function isInactivePool(pool) {
+  return pool?.isActive !== true;
+}
+
+function isErrorPool(pool) {
+  const status = String(pool?.testStatus || "").toLowerCase();
+  return status === "error" || status === "failed" || status === "offline" || !!pool?.lastError;
+}
+
+function matchesListFilter(pool, filter) {
+  if (filter === "active") return pool?.isActive === true;
+  if (filter === "inactive") return isInactivePool(pool);
+  if (filter === "error") return isErrorPool(pool);
+  if (filter === "cleanup") return isInactivePool(pool) || isErrorPool(pool);
+  return true;
 }
 
 export default function ProxyPoolsPage() {
@@ -47,6 +64,8 @@ export default function ProxyPoolsPage() {
   const [deploying, setDeploying] = useState(false);
   const [testingId, setTestingId] = useState(null);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [listFilter, setListFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [healthChecking, setHealthChecking] = useState(false);
   const [healthProgress, setHealthProgress] = useState({ current: 0, total: 0 });
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -208,13 +227,50 @@ export default function ProxyPoolsPage() {
     }
   };
 
-  const allSelected = proxyPools.length > 0 && selectedIds.length === proxyPools.length;
-  const toggleSelect = (id) => setSelectedIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
-  const toggleSelectAll = () => setSelectedIds(allSelected ? [] : proxyPools.map((p) => p.id));
+  const filteredPools = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return proxyPools.filter((pool) => {
+      if (!matchesListFilter(pool, listFilter)) return false;
+      if (!query) return true;
+      const haystack = `${pool.name || ""} ${pool.proxyUrl || ""} ${pool.lastError || ""}`.toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [proxyPools, listFilter, searchQuery]);
+
+  const filterCounts = useMemo(() => {
+    const inactive = proxyPools.filter(isInactivePool).length;
+    const error = proxyPools.filter(isErrorPool).length;
+    const cleanup = proxyPools.filter((p) => isInactivePool(p) || isErrorPool(p)).length;
+    const active = proxyPools.filter((pool) => pool.isActive === true).length;
+    return {
+      all: proxyPools.length,
+      active,
+      inactive,
+      error,
+      cleanup,
+    };
+  }, [proxyPools]);
+
+  const filteredIds = useMemo(() => filteredPools.map((p) => p.id), [filteredPools]);
+  const allFilteredSelected =
+    filteredIds.length > 0 && filteredIds.every((id) => selectedIds.includes(id));
+  const someFilteredSelected = filteredIds.some((id) => selectedIds.includes(id));
+
+  const toggleSelect = (id) =>
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !filteredIds.includes(id)));
+      return;
+    }
+    setSelectedIds((prev) => [...new Set([...prev, ...filteredIds])]);
+  };
+
   const clearSelection = () => setSelectedIds([]);
 
   const bulkSetActive = async (isActive) => {
-    const targets = selectedIds.length > 0 ? selectedIds : proxyPools.map((p) => p.id);
+    const targets = selectedIds.length > 0 ? selectedIds : filteredIds;
     if (targets.length === 0) return;
     setBulkBusy(true);
     try {
@@ -267,7 +323,7 @@ export default function ProxyPoolsPage() {
   const handleHealthCheck = async () => {
     const targets = selectedIds.length > 0
       ? proxyPools.filter((p) => selectedIds.includes(p.id))
-      : proxyPools;
+      : filteredPools;
     if (targets.length === 0) return;
     setHealthChecking(true);
     setHealthProgress({ current: 0, total: targets.length });
@@ -558,9 +614,17 @@ export default function ProxyPoolsPage() {
     }
   };
 
-  const activeCount = useMemo(
-    () => proxyPools.filter((pool) => pool.isActive === true).length,
-    [proxyPools]
+  const activeCount = filterCounts.active;
+
+  const filterOptions = useMemo(
+    () => [
+      { value: "all", label: `All (${filterCounts.all})` },
+      { value: "active", label: `Active (${filterCounts.active})` },
+      { value: "inactive", label: `Inactive (${filterCounts.inactive})` },
+      { value: "error", label: `Errors (${filterCounts.error})` },
+      { value: "cleanup", label: `Cleanup (${filterCounts.cleanup})` },
+    ],
+    [filterCounts]
   );
 
   if (loading) {
@@ -637,56 +701,109 @@ export default function ProxyPoolsPage() {
       </div>
 
       <Card>
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          {proxyPools.length > 0 && (
-            <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                onChange={toggleSelectAll}
-                className="size-4 rounded border-black/20 dark:border-white/20"
-              />
-              {allSelected ? "Unselect all" : "Select all"}
-            </label>
-          )}
-          <Badge variant="default">Total: {proxyPools.length}</Badge>
-          <Badge variant="success">Active: {activeCount}</Badge>
-        </div>
+        <div className="mb-4 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {filteredPools.length > 0 && (
+              <label className="flex items-center gap-1.5 text-xs text-text-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allFilteredSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someFilteredSelected && !allFilteredSelected;
+                  }}
+                  onChange={toggleSelectAllFiltered}
+                  className="size-4 rounded border-black/20 dark:border-white/20"
+                />
+                {allFilteredSelected ? "Unselect filtered" : "Select filtered"}
+              </label>
+            )}
+            <Badge variant="default">Total: {proxyPools.length}</Badge>
+            <Badge variant="success">Active: {activeCount}</Badge>
+            {filterCounts.inactive > 0 && (
+              <Badge variant="default">Inactive: {filterCounts.inactive}</Badge>
+            )}
+            {filterCounts.error > 0 && (
+              <Badge variant="error">Errors: {filterCounts.error}</Badge>
+            )}
+            {(listFilter !== "all" || searchQuery.trim()) && (
+              <Badge variant="default">Showing: {filteredPools.length}</Badge>
+            )}
+          </div>
 
-        {(selectedIds.length > 0 || healthChecking) && (
-          <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2">
-            <span className="material-symbols-outlined text-[18px] text-primary">checklist</span>
-            <span className="text-xs font-medium text-primary">
-              {selectedIds.length > 0 ? `${selectedIds.length} selected` : "All pools"}
-            </span>
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              <Button
-                size="sm"
-                icon={healthChecking ? "progress_activity" : "health_and_safety"}
-                onClick={handleHealthCheck}
-                disabled={healthChecking || bulkBusy || proxyPools.length === 0}
-              >
-                {healthChecking ? `Checking ${healthProgress.current}/${healthProgress.total}` : "Health Check"}
-              </Button>
-              {selectedIds.length > 0 && (
-                <>
-                  <Button size="sm" variant="secondary" icon="toggle_on" onClick={() => bulkSetActive(true)} disabled={bulkBusy || healthChecking}>
-                    Activate
-                  </Button>
-                  <Button size="sm" variant="secondary" icon="toggle_off" onClick={() => bulkSetActive(false)} disabled={bulkBusy || healthChecking}>
-                    Deactivate
-                  </Button>
-                  <Button size="sm" variant="secondary" icon="delete" onClick={bulkDelete} disabled={bulkBusy || healthChecking}>
-                    Delete
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={clearSelection} disabled={bulkBusy || healthChecking}>
-                    Clear
-                  </Button>
-                </>
-              )}
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <SegmentedControl
+              size="sm"
+              value={listFilter}
+              onChange={(value) => {
+                setListFilter(value);
+                setSelectedIds([]);
+              }}
+              options={filterOptions}
+              className="max-w-full"
+            />
+            <div className="w-full sm:max-w-xs">
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search name, URL, or error…"
+              />
             </div>
           </div>
-        )}
+        </div>
+
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border border-black/10 bg-black/[0.02] px-3 py-2 dark:border-white/10 dark:bg-white/[0.03]">
+          <span className="material-symbols-outlined text-[18px] text-text-muted">checklist</span>
+          <span className="text-xs font-medium text-text-muted">
+            {selectedIds.length > 0
+              ? `${selectedIds.length} selected`
+              : filteredPools.length > 0
+                ? `${filteredPools.length} in view`
+                : "No pools in view"}
+          </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              icon={healthChecking ? "progress_activity" : "health_and_safety"}
+              onClick={handleHealthCheck}
+              disabled={healthChecking || bulkBusy || filteredPools.length === 0}
+            >
+              {healthChecking
+                ? `Checking ${healthProgress.current}/${healthProgress.total}`
+                : selectedIds.length > 0
+                  ? "Health Check Selected"
+                  : "Health Check View"}
+            </Button>
+            {selectedIds.length > 0 && (
+              <>
+                <Button size="sm" variant="secondary" icon="toggle_on" onClick={() => bulkSetActive(true)} disabled={bulkBusy || healthChecking}>
+                  Activate
+                </Button>
+                <Button size="sm" variant="secondary" icon="toggle_off" onClick={() => bulkSetActive(false)} disabled={bulkBusy || healthChecking}>
+                  Deactivate
+                </Button>
+                <Button size="sm" variant="secondary" icon="delete" onClick={bulkDelete} disabled={bulkBusy || healthChecking}>
+                  Delete
+                </Button>
+                <Button size="sm" variant="ghost" onClick={clearSelection} disabled={bulkBusy || healthChecking}>
+                  Clear
+                </Button>
+              </>
+            )}
+            {selectedIds.length === 0 && (listFilter === "inactive" || listFilter === "error" || listFilter === "cleanup") && filteredPools.length > 0 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                icon="delete_sweep"
+                onClick={() => {
+                  setSelectedIds(filteredIds);
+                }}
+                disabled={bulkBusy || healthChecking}
+              >
+                Select for bulk delete
+              </Button>
+            )}
+          </div>
+        </div>
 
         {proxyPools.length === 0 ? (
           <div className="text-center py-10">
@@ -696,9 +813,25 @@ export default function ProxyPoolsPage() {
             </p>
             <Button icon="add" onClick={openCreateModal}>Add Proxy Pool</Button>
           </div>
+        ) : filteredPools.length === 0 ? (
+          <div className="text-center py-10">
+            <p className="text-text-main font-medium mb-1">No proxies match this filter</p>
+            <p className="text-sm text-text-muted mb-4">
+              Try another status filter or clear the search.
+            </p>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setListFilter("all");
+                setSearchQuery("");
+              }}
+            >
+              Show all
+            </Button>
+          </div>
         ) : (
           <div className="flex flex-col divide-y divide-black/[0.04] dark:divide-white/[0.05]">
-            {proxyPools.map((pool) => (
+            {filteredPools.map((pool) => (
               <div key={pool.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-start gap-3 min-w-0 flex-1">
                   <input
@@ -721,6 +854,9 @@ export default function ProxyPoolsPage() {
                     )}
                     {pool.type === "cloudflare" && (
                       <Badge variant="default" size="sm">cloudflare relay</Badge>
+                    )}
+                    {pool.type === "deno" && (
+                      <Badge variant="default" size="sm">deno relay</Badge>
                     )}
                     <Badge variant="default" size="sm">
                       {pool.boundConnectionCount || 0} bound
