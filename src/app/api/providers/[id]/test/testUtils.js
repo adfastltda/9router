@@ -4,7 +4,7 @@ import { testProxyUrl } from "@/lib/network/proxyTest";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { resolveOllamaLocalHost, PROVIDERS } from "open-sse/config/providers.js";
-import { validateCursorApiKey } from "../../_cursorAcp.js";
+import { validateCursorApiKey } from "@/lib/cursorAcp.js";
 import {
   refreshProviderCredentials,
   shouldRefreshCredentials,
